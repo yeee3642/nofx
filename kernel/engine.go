@@ -9,6 +9,7 @@ import (
 	"os"
 	"nofx/logger"
 	"nofx/market"
+	"nofx/provider/binance"
 	"nofx/provider/hyperliquid"
 	"nofx/provider/nofxos"
 	"nofx/security"
@@ -106,9 +107,13 @@ type Context struct {
 	OIRankingData      *nofxos.OIRankingData              `json:"-"` // Market-wide OI ranking data
 	NetFlowRankingData *nofxos.NetFlowRankingData         `json:"-"` // Market-wide fund flow ranking data
 	PriceRankingData   *nofxos.PriceRankingData           `json:"-"` // Market-wide price gainers/losers
-	BTCETHLeverage     int                                `json:"-"`
-	AltcoinLeverage    int                                `json:"-"`
-	Timeframes         []string                           `json:"-"`
+	// Binance-specific signals
+	BinanceGainers []binance.GainerItem  `json:"-"` // Binance 24h top gainers
+	BinanceLosers  []binance.GainerItem  `json:"-"` // Binance 24h top losers
+	BinanceSquare  []binance.SquarePost  `json:"-"` // Trending posts from Binance Square
+	BTCETHLeverage int                   `json:"-"`
+	AltcoinLeverage int                  `json:"-"`
+	Timeframes     []string              `json:"-"`
 }
 
 // Decision AI trading decision
@@ -368,6 +373,20 @@ func (e *StrategyEngine) GetCandidateCoins() ([]CandidateCoin, error) {
 		}
 		return e.filterExcludedCoins(coins), nil
 
+	case "binance_gainers":
+		coins, err := e.getBinanceGainersCoins(coinSource.BinanceGainersLimit)
+		if err != nil {
+			return nil, err
+		}
+		return e.filterExcludedCoins(coins), nil
+
+	case "binance_square":
+		coins, err := e.getBinanceSquareCoins(coinSource.BinanceSquareLimit)
+		if err != nil {
+			return nil, err
+		}
+		return e.filterExcludedCoins(coins), nil
+
 	case "mixed":
 		if coinSource.UseAI500 {
 			poolCoins, err := e.getAI500Coins(coinSource.AI500Limit)
@@ -420,6 +439,28 @@ func (e *StrategyEngine) GetCandidateCoins() ([]CandidateCoin, error) {
 			} else {
 				for _, coin := range hyperMainCoins {
 					symbolSources[coin.Symbol] = append(symbolSources[coin.Symbol], "hyper_main")
+				}
+			}
+		}
+
+		if coinSource.UseBinanceGainers {
+			gainerCoins, err := e.getBinanceGainersCoins(coinSource.BinanceGainersLimit)
+			if err != nil {
+				logger.Infof("⚠️  Failed to get Binance Gainers: %v", err)
+			} else {
+				for _, coin := range gainerCoins {
+					symbolSources[coin.Symbol] = append(symbolSources[coin.Symbol], "binance_gainers")
+				}
+			}
+		}
+
+		if coinSource.UseBinanceSquare {
+			squareCoins, err := e.getBinanceSquareCoins(coinSource.BinanceSquareLimit)
+			if err != nil {
+				logger.Infof("⚠️  Failed to get Binance Square trending coins: %v", err)
+			} else {
+				for _, coin := range squareCoins {
+					symbolSources[coin.Symbol] = append(symbolSources[coin.Symbol], "binance_square")
 				}
 			}
 		}
@@ -583,6 +624,49 @@ func (e *StrategyEngine) getHyperMainCoins(limit int) ([]CandidateCoin, error) {
 		})
 	}
 	logger.Infof("✅ Loaded %d Hyperliquid main coins (hyper_main) by 24h volume", len(candidates))
+	return candidates, nil
+}
+
+// getBinanceGainersCoins returns the top N Binance 24h gainers as candidate coins.
+func (e *StrategyEngine) getBinanceGainersCoins(limit int) ([]CandidateCoin, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	gainers, err := binance.GetTopGainers(limit)
+	if err != nil {
+		return nil, fmt.Errorf("binance gainers: %w", err)
+	}
+	var candidates []CandidateCoin
+	for _, g := range gainers {
+		symbol := market.Normalize(g.Symbol)
+		candidates = append(candidates, CandidateCoin{
+			Symbol:  symbol,
+			Sources: []string{"binance_gainers"},
+		})
+	}
+	logger.Infof("✅ Loaded %d Binance top gainers (binance_gainers)", len(candidates))
+	return candidates, nil
+}
+
+// getBinanceSquareCoins returns the most-mentioned coins in Binance Square trending posts.
+func (e *StrategyEngine) getBinanceSquareCoins(limit int) ([]CandidateCoin, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	posts, err := binance.GetTrendingPosts(30)
+	if err != nil {
+		return nil, fmt.Errorf("binance square: %w", err)
+	}
+	topCoins := binance.TopMentionedCoins(posts, limit)
+	var candidates []CandidateCoin
+	for _, coin := range topCoins {
+		symbol := market.Normalize(coin + "USDT")
+		candidates = append(candidates, CandidateCoin{
+			Symbol:  symbol,
+			Sources: []string{"binance_square"},
+		})
+	}
+	logger.Infof("✅ Loaded %d Binance Square trending coins (binance_square)", len(candidates))
 	return candidates, nil
 }
 

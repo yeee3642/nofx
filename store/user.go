@@ -11,11 +11,25 @@ type UserStore struct {
 	db *gorm.DB
 }
 
+// ClientTier defines the type of client using the platform
+// - "retail": general retail investors
+// - "family_fund": family office / high-net-worth individual
+// - "private_fund": private equity / hedge fund / professional fund manager
+type ClientTier = string
+
+const (
+	ClientTierRetail     ClientTier = "retail"
+	ClientTierFamilyFund ClientTier = "family_fund"
+	ClientTierPrivateFund ClientTier = "private_fund"
+)
+
 // User user model
 type User struct {
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Email        string    `gorm:"uniqueIndex:idx_users_email;not null" json:"email"`
 	PasswordHash string    `gorm:"column:password_hash;not null" json:"-"`
+	// ClientTier determines default risk parameters, position sizing, and UI features
+	ClientTier   string    `gorm:"column:client_tier;default:'retail'" json:"client_tier"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -38,6 +52,7 @@ func (s *UserStore) initTables() error {
 			// Core columns (should already exist)
 			s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''`)
 			s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''`)
+			s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS client_tier TEXT NOT NULL DEFAULT 'retail'`)
 			s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`)
 			s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`)
 
@@ -109,6 +124,17 @@ func (s *UserStore) UpdatePassword(userID, passwordHash string) error {
 	return s.db.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
 		"password_hash": passwordHash,
 		"updated_at":    time.Now().UTC(),
+	}).Error
+}
+
+// UpdateClientTier updates the client tier for a user
+func (s *UserStore) UpdateClientTier(userID, tier string) error {
+	if tier != ClientTierRetail && tier != ClientTierFamilyFund && tier != ClientTierPrivateFund {
+		tier = ClientTierRetail
+	}
+	return s.db.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"client_tier": tier,
+		"updated_at":  time.Now().UTC(),
 	}).Error
 }
 

@@ -418,6 +418,58 @@ export function SettingsPage() {
               </div>
 
               <div className="border-t border-zinc-800 pt-6">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      {language === 'zh' ? '客户类型' : 'Client Type'}
+                    </h3>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {language === 'zh'
+                        ? '选择您的账户类型，系统将自动匹配最适合的默认策略参数。'
+                        : 'Select your account type to get pre-tuned default strategy parameters.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {[
+                    {
+                      value: 'retail',
+                      label: language === 'zh' ? '散户' : 'Retail',
+                      desc: language === 'zh' ? '普通个人投资者，保守风控' : 'Individual investor, conservative risk',
+                    },
+                    {
+                      value: 'family_fund',
+                      label: language === 'zh' ? '家族基金' : 'Family Fund',
+                      desc: language === 'zh' ? '家族办公室/高净值客户，中等风控' : 'Family office / HNW, moderate risk',
+                    },
+                    {
+                      value: 'private_fund',
+                      label: language === 'zh' ? '私募基金' : 'Private Fund',
+                      desc: language === 'zh' ? '专业机构投资者，灵活配置' : 'Professional fund manager, flexible',
+                    },
+                  ].map((tier) => (
+                    <button
+                      key={tier.value}
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await fetch('/api/user/client-tier', {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+                            body: JSON.stringify({ client_tier: tier.value }),
+                          })
+                        } catch {}
+                      }}
+                      className="rounded-2xl border px-4 py-4 text-left transition-all border-zinc-800 bg-zinc-950/70 hover:border-nofx-gold/50"
+                    >
+                      <div className="text-sm font-semibold text-white">{tier.label}</div>
+                      <div className="mt-1 text-xs text-zinc-500">{tier.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-zinc-800 pt-6">
                 <h3 className="text-sm font-semibold text-white mb-4">
                   Change Password
                 </h3>

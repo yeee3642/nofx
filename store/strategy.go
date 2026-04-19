@@ -31,6 +31,12 @@ func (c *StrategyConfig) ClampLimits() {
 	if c.CoinSource.OILowLimit > MaxCandidateCoins {
 		c.CoinSource.OILowLimit = MaxCandidateCoins
 	}
+	if c.CoinSource.BinanceGainersLimit > MaxCandidateCoins {
+		c.CoinSource.BinanceGainersLimit = MaxCandidateCoins
+	}
+	if c.CoinSource.BinanceSquareLimit > MaxCandidateCoins {
+		c.CoinSource.BinanceSquareLimit = MaxCandidateCoins
+	}
 
 	// Clamp static coins
 	if len(c.CoinSource.StaticCoins) > MaxCandidateCoins {
@@ -153,7 +159,7 @@ type PromptSectionsConfig struct {
 
 // CoinSourceConfig coin source configuration
 type CoinSourceConfig struct {
-	// source type: "static" | "ai500" | "oi_top" | "oi_low" | "mixed"
+	// source type: "static" | "ai500" | "oi_top" | "oi_low" | "mixed" | "binance_gainers" | "binance_square"
 	SourceType string `json:"source_type"`
 	// static coin list (used when source_type = "static")
 	StaticCoins []string `json:"static_coins,omitempty"`
@@ -177,6 +183,14 @@ type CoinSourceConfig struct {
 	UseHyperMain bool `json:"use_hyper_main"`
 	// Hyperliquid Main maximum count (default 20)
 	HyperMainLimit int `json:"hyper_main_limit,omitempty"`
+	// whether to use Binance 24h top gainers as coin candidates
+	UseBinanceGainers bool `json:"use_binance_gainers"`
+	// max number of top gainers to include
+	BinanceGainersLimit int `json:"binance_gainers_limit,omitempty"`
+	// whether to use coins trending on Binance Square as candidates
+	UseBinanceSquare bool `json:"use_binance_square"`
+	// max number of coins from Binance Square trending posts
+	BinanceSquareLimit int `json:"binance_square_limit,omitempty"`
 	// Note: API URLs are now built automatically using NofxOSAPIKey from IndicatorConfig
 }
 
@@ -297,6 +311,53 @@ func (s *StrategyStore) initTables() error {
 func (s *StrategyStore) initDefaultData() error {
 	// No longer pre-populate strategies - create on demand when user configures
 	return nil
+}
+
+// GetDefaultStrategyConfigForTier returns a default strategy config tuned for the given client tier.
+// Tier values: "retail", "family_fund", "private_fund"
+func GetDefaultStrategyConfigForTier(lang, tier string) StrategyConfig {
+	cfg := GetDefaultStrategyConfig(lang)
+	switch tier {
+	case "family_fund":
+		// Family fund: moderate risk, larger position sizes, prioritize capital preservation
+		cfg.RiskControl.MaxPositions = 3
+		cfg.RiskControl.BTCETHMaxLeverage = 3
+		cfg.RiskControl.AltcoinMaxLeverage = 3
+		cfg.RiskControl.BTCETHMaxPositionValueRatio = 8.0
+		cfg.RiskControl.AltcoinMaxPositionValueRatio = 2.0
+		cfg.RiskControl.MaxMarginUsage = 0.7
+		cfg.RiskControl.MinConfidence = 80
+		cfg.RiskControl.MinRiskRewardRatio = 4.0
+		// Use mixed sources including Binance gainers for diversification
+		cfg.CoinSource.SourceType = "mixed"
+		cfg.CoinSource.UseAI500 = true
+		cfg.CoinSource.AI500Limit = 3
+		cfg.CoinSource.UseBinanceGainers = true
+		cfg.CoinSource.BinanceGainersLimit = 3
+	case "private_fund":
+		// Private/hedge fund: maximum flexibility, multi-source, higher position sizing
+		cfg.RiskControl.MaxPositions = 3
+		cfg.RiskControl.BTCETHMaxLeverage = 5
+		cfg.RiskControl.AltcoinMaxLeverage = 5
+		cfg.RiskControl.BTCETHMaxPositionValueRatio = 10.0
+		cfg.RiskControl.AltcoinMaxPositionValueRatio = 3.0
+		cfg.RiskControl.MaxMarginUsage = 0.85
+		cfg.RiskControl.MinConfidence = 70
+		cfg.RiskControl.MinRiskRewardRatio = 3.0
+		// Use all sources for maximum signal coverage
+		cfg.CoinSource.SourceType = "mixed"
+		cfg.CoinSource.UseAI500 = true
+		cfg.CoinSource.AI500Limit = 3
+		cfg.CoinSource.UseOITop = true
+		cfg.CoinSource.OITopLimit = 2
+		cfg.CoinSource.UseBinanceGainers = true
+		cfg.CoinSource.BinanceGainersLimit = 3
+		cfg.CoinSource.UseBinanceSquare = true
+		cfg.CoinSource.BinanceSquareLimit = 3
+	default:
+		// retail: defaults are already conservative
+	}
+	return cfg
 }
 
 // GetDefaultStrategyConfig returns the default strategy configuration for the given language
@@ -850,6 +911,18 @@ func (c *StrategyConfig) getEffectiveCoinCount() int {
 		count = c.CoinSource.OITopLimit
 	case "oi_low":
 		count = c.CoinSource.OILowLimit
+	case "binance_gainers":
+		limit := c.CoinSource.BinanceGainersLimit
+		if limit <= 0 {
+			limit = 5
+		}
+		count = limit
+	case "binance_square":
+		limit := c.CoinSource.BinanceSquareLimit
+		if limit <= 0 {
+			limit = 5
+		}
+		count = limit
 	case "mixed":
 		if c.CoinSource.UseAI500 {
 			count += c.CoinSource.AI500Limit
@@ -859,6 +932,20 @@ func (c *StrategyConfig) getEffectiveCoinCount() int {
 		}
 		if c.CoinSource.UseOILow {
 			count += c.CoinSource.OILowLimit
+		}
+		if c.CoinSource.UseBinanceGainers {
+			limit := c.CoinSource.BinanceGainersLimit
+			if limit <= 0 {
+				limit = 5
+			}
+			count += limit
+		}
+		if c.CoinSource.UseBinanceSquare {
+			limit := c.CoinSource.BinanceSquareLimit
+			if limit <= 0 {
+				limit = 5
+			}
+			count += limit
 		}
 	default:
 		count = c.CoinSource.AI500Limit

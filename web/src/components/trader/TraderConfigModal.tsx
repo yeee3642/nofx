@@ -13,14 +13,17 @@ function getShortName(fullName: string): string {
   return parts.length > 1 ? parts[parts.length - 1] : fullName
 }
 
-// 交易所注册链接配置
-const EXCHANGE_REGISTRATION_LINKS: Record<string, { url: string; hasReferral?: boolean }> = {
-  binance: { url: 'https://www.binance.com/join?ref=NOFXENG', hasReferral: true },
-  okx: { url: 'https://www.okx.com/join/1865360', hasReferral: true },
-  bybit: { url: 'https://partner.bybit.com/b/83856', hasReferral: true },
-  hyperliquid: { url: 'https://app.hyperliquid.xyz/join/AITRADING', hasReferral: true },
-  aster: { url: 'https://www.asterdex.com/en/referral/fdfc0e', hasReferral: true },
-  lighter: { url: 'https://app.lighter.xyz/?referral=68151432', hasReferral: true },
+// Exchange registration links (no referral codes)
+const EXCHANGE_REGISTRATION_LINKS: Record<string, { url: string }> = {
+  binance: { url: 'https://www.binance.com/register' },
+  okx: { url: 'https://www.okx.com/register' },
+  bybit: { url: 'https://www.bybit.com/register' },
+  bitget: { url: 'https://www.bitget.com/register' },
+  gate: { url: 'https://www.gate.io/signup' },
+  kucoin: { url: 'https://www.kucoin.com/register' },
+  hyperliquid: { url: 'https://app.hyperliquid.xyz' },
+  aster: { url: 'https://www.asterdex.com' },
+  lighter: { url: 'https://app.lighter.xyz' },
 }
 
 import type { TraderConfigData } from '../../types'
@@ -307,7 +310,6 @@ export function TraderConfigModal({
                   />
                   {/* Exchange Registration Link */}
                   {formData.exchange_id && (() => {
-                    // Find the selected exchange to get its type
                     const selectedExchange = availableExchanges.find(e => e.id === formData.exchange_id)
                     const exchangeType = selectedExchange?.exchange_type?.toLowerCase() || ''
                     const regLink = EXCHANGE_REGISTRATION_LINKS[exchangeType]
@@ -321,11 +323,6 @@ export function TraderConfigModal({
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>{t('noExchangeAccount', language)}</span>
-                        {regLink.hasReferral && (
-                          <span className="px-1.5 py-0.5 bg-[#F0B90B]/10 text-[#F0B90B] rounded text-[10px]">
-                            {t('discount', language)}
-                          </span>
-                        )}
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )

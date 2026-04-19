@@ -88,16 +88,21 @@ export interface GridStrategyConfig {
 }
 
 export interface CoinSourceConfig {
-  source_type: 'static' | 'ai500' | 'oi_top' | 'oi_low' | 'mixed';
+  source_type: 'static' | 'ai500' | 'oi_top' | 'oi_low' | 'mixed' | 'binance_gainers' | 'binance_square';
   static_coins?: string[];
-  excluded_coins?: string[];   // 排除的币种列表
+  excluded_coins?: string[];
   use_ai500: boolean;
   ai500_limit?: number;
   use_oi_top: boolean;
   oi_top_limit?: number;
   use_oi_low: boolean;
   oi_low_limit?: number;
-  // Note: API URLs are now built automatically using nofxos_api_key from IndicatorConfig
+  // Binance top gainers (24h price change ranking)
+  use_binance_gainers?: boolean;
+  binance_gainers_limit?: number;
+  // Binance Square trending coins (social sentiment)
+  use_binance_square?: boolean;
+  binance_square_limit?: number;
 }
 
 export interface IndicatorConfig {

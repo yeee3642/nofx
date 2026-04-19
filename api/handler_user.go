@@ -189,6 +189,23 @@ func (s *Server) handleChangePassword(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Password updated"})
 }
 
+// handleUpdateClientTier updates the client tier for the authenticated user.
+func (s *Server) handleUpdateClientTier(c *gin.Context) {
+	userID := c.GetString("user_id")
+	var req struct {
+		ClientTier string `json:"client_tier" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		SafeBadRequest(c, "client_tier is required")
+		return
+	}
+	if err := s.store.User().UpdateClientTier(userID, req.ClientTier); err != nil {
+		SafeInternalError(c, "Failed to update client tier", err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Client tier updated", "client_tier": req.ClientTier})
+}
+
 // handleResetPassword Reset password via email and new password
 func (s *Server) handleResetPassword(c *gin.Context) {
 	var req struct {

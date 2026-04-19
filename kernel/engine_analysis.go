@@ -6,9 +6,11 @@ import (
 	"nofx/logger"
 	"nofx/market"
 	"nofx/mcp"
+	"nofx/provider/binance"
 	"nofx/store"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -78,27 +80,86 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 			estimate.Total, providerName, contextLimit)
 	}
 
-	// 1. Fetch market data using strategy config
+	// 1. Fetch all data concurrently for performance
+	var wg sync.WaitGroup
+	var marketErr, oiErr, squareErr, gainersErr error
+
+	// 1a. Market data
 	if len(ctx.MarketDataMap) == 0 {
-		if err := fetchMarketDataWithStrategy(ctx, engine); err != nil {
-			return nil, fmt.Errorf("failed to fetch market data: %w", err)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			marketErr = fetchMarketDataWithStrategy(ctx, engine)
+		}()
 	}
 
-	// Ensure OITopDataMap is initialized
+	// 1b. OI top positions
 	if ctx.OITopDataMap == nil {
-		ctx.OITopDataMap = make(map[string]*OITopData)
-		oiPositions, err := engine.nofxosClient.GetOITopPositions()
-		if err == nil {
-			for _, pos := range oiPositions {
-				ctx.OITopDataMap[pos.Symbol] = &OITopData{
-					Rank:              pos.Rank,
-					OIDeltaPercent:    pos.OIDeltaPercent,
-					OIDeltaValue:      pos.OIDeltaValue,
-					PriceDeltaPercent: pos.PriceDeltaPercent,
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx.OITopDataMap = make(map[string]*OITopData)
+			oiPositions, err := engine.nofxosClient.GetOITopPositions()
+			oiErr = err
+			if err == nil {
+				for _, pos := range oiPositions {
+					ctx.OITopDataMap[pos.Symbol] = &OITopData{
+						Rank:              pos.Rank,
+						OIDeltaPercent:    pos.OIDeltaPercent,
+						OIDeltaValue:      pos.OIDeltaValue,
+						PriceDeltaPercent: pos.PriceDeltaPercent,
+					}
 				}
 			}
-		}
+		}()
+	}
+
+	// 1c. Binance Square trending posts (if configured)
+	coinSrc := engine.GetConfig().CoinSource
+	shouldFetchSquare := coinSrc.UseBinanceSquare || coinSrc.SourceType == "binance_square"
+	if shouldFetchSquare && len(ctx.BinanceSquare) == 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			posts, err := binance.GetTrendingPosts(20)
+			squareErr = err
+			if err == nil {
+				ctx.BinanceSquare = posts
+			}
+		}()
+	}
+
+	// 1d. Binance top gainers/losers (if configured or always fetch for prompt context)
+	shouldFetchGainers := coinSrc.UseBinanceGainers || coinSrc.SourceType == "binance_gainers"
+	if shouldFetchGainers && len(ctx.BinanceGainers) == 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gainers, err := binance.GetTopGainers(10)
+			gainersErr = err
+			if err == nil {
+				ctx.BinanceGainers = gainers
+			}
+			losers, err2 := binance.GetTopLosers(5)
+			if err2 == nil {
+				ctx.BinanceLosers = losers
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	if marketErr != nil {
+		return nil, fmt.Errorf("failed to fetch market data: %w", marketErr)
+	}
+	if oiErr != nil {
+		logger.Infof("⚠️  Failed to fetch OI top positions: %v", oiErr)
+	}
+	if squareErr != nil {
+		logger.Infof("⚠️  Failed to fetch Binance Square data: %v", squareErr)
+	}
+	if gainersErr != nil {
+		logger.Infof("⚠️  Failed to fetch Binance gainers: %v", gainersErr)
 	}
 
 	// 2. Build System Prompt using strategy engine
@@ -145,10 +206,10 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 // Market Data Fetching
 // ============================================================================
 
-// fetchMarketDataWithStrategy fetches market data using strategy config (multiple timeframes)
+// fetchMarketDataWithStrategy fetches market data using strategy config (multiple timeframes).
+// Uses concurrent goroutines for high-performance parallel data fetching.
 func fetchMarketDataWithStrategy(ctx *Context, engine *StrategyEngine) error {
 	config := engine.GetConfig()
-	ctx.MarketDataMap = make(map[string]*market.Data)
 
 	timeframes := config.Indicators.Klines.SelectedTimeframes
 	primaryTimeframe := config.Indicators.Klines.PrimaryTimeframe
@@ -174,52 +235,82 @@ func fetchMarketDataWithStrategy(ctx *Context, engine *StrategyEngine) error {
 
 	logger.Infof("📊 Strategy timeframes: %v, Primary: %s, Kline count: %d", timeframes, primaryTimeframe, klineCount)
 
-	// 1. First fetch data for position coins (must fetch)
-	for _, pos := range ctx.Positions {
-		data, err := market.GetWithTimeframes(pos.Symbol, timeframes, primaryTimeframe, klineCount)
-		if err != nil {
-			logger.Infof("⚠️  Failed to fetch market data for position %s: %v", pos.Symbol, err)
-			continue
-		}
-		ctx.MarketDataMap[pos.Symbol] = data
-	}
-
-	// 2. Fetch data for all candidate coins
+	// Collect all symbols to fetch (positions first, then candidates)
 	positionSymbols := make(map[string]bool)
 	for _, pos := range ctx.Positions {
 		positionSymbols[pos.Symbol] = true
 	}
 
-	const minOIThresholdMillions = 15.0 // 15M USD minimum open interest value
+	type fetchResult struct {
+		symbol string
+		data   *market.Data
+		err    error
+	}
 
+	// Build deduplicated symbol list
+	symbolSet := make(map[string]bool)
+	var orderedSymbols []string
+	for _, pos := range ctx.Positions {
+		if !symbolSet[pos.Symbol] {
+			symbolSet[pos.Symbol] = true
+			orderedSymbols = append(orderedSymbols, pos.Symbol)
+		}
+	}
 	for _, coin := range ctx.CandidateCoins {
-		if _, exists := ctx.MarketDataMap[coin.Symbol]; exists {
+		if !symbolSet[coin.Symbol] {
+			symbolSet[coin.Symbol] = true
+			orderedSymbols = append(orderedSymbols, coin.Symbol)
+		}
+	}
+
+	// Concurrently fetch all symbols with a worker pool (max 8 workers)
+	const maxWorkers = 8
+	const minOIThresholdMillions = 15.0
+
+	jobs := make(chan string, len(orderedSymbols))
+	results := make(chan fetchResult, len(orderedSymbols))
+
+	for w := 0; w < maxWorkers; w++ {
+		go func() {
+			for sym := range jobs {
+				data, err := market.GetWithTimeframes(sym, timeframes, primaryTimeframe, klineCount)
+				results <- fetchResult{symbol: sym, data: data, err: err}
+			}
+		}()
+	}
+	for _, sym := range orderedSymbols {
+		jobs <- sym
+	}
+	close(jobs)
+
+	collected := make(map[string]*market.Data, len(orderedSymbols))
+	for range orderedSymbols {
+		r := <-results
+		if r.err != nil {
+			logger.Infof("⚠️  Failed to fetch market data for %s: %v", r.symbol, r.err)
 			continue
 		}
+		collected[r.symbol] = r.data
+	}
 
-		data, err := market.GetWithTimeframes(coin.Symbol, timeframes, primaryTimeframe, klineCount)
-		if err != nil {
-			logger.Infof("⚠️  Failed to fetch market data for %s: %v", coin.Symbol, err)
-			continue
-		}
-
-		// Liquidity filter (skip for xyz dex assets - they don't have OI data from Binance)
-		isExistingPosition := positionSymbols[coin.Symbol]
-		isXyzAsset := market.IsXyzDexAsset(coin.Symbol)
+	// Apply liquidity filter for candidate coins (not positions)
+	ctx.MarketDataMap = make(map[string]*market.Data, len(collected))
+	for symbol, data := range collected {
+		isExistingPosition := positionSymbols[symbol]
+		isXyzAsset := market.IsXyzDexAsset(symbol)
 		if !isExistingPosition && !isXyzAsset && data.OpenInterest != nil && data.CurrentPrice > 0 {
 			oiValue := data.OpenInterest.Latest * data.CurrentPrice
 			oiValueInMillions := oiValue / 1_000_000
 			if oiValueInMillions < minOIThresholdMillions {
 				logger.Infof("⚠️  %s OI value too low (%.2fM USD < %.1fM), skipping coin",
-					coin.Symbol, oiValueInMillions, minOIThresholdMillions)
+					symbol, oiValueInMillions, minOIThresholdMillions)
 				continue
 			}
 		}
-
-		ctx.MarketDataMap[coin.Symbol] = data
+		ctx.MarketDataMap[symbol] = data
 	}
 
-	logger.Infof("📊 Successfully fetched multi-timeframe market data for %d coins", len(ctx.MarketDataMap))
+	logger.Infof("📊 Concurrently fetched multi-timeframe market data for %d/%d coins", len(ctx.MarketDataMap), len(orderedSymbols))
 	return nil
 }
 

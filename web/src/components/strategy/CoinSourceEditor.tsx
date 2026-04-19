@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, X, Database, TrendingUp, TrendingDown, List, Ban, Zap, Shuffle } from 'lucide-react'
+import { Plus, X, Database, TrendingUp, TrendingDown, List, Ban, Zap, Shuffle, BarChart2, MessageSquare } from 'lucide-react'
 import type { CoinSourceConfig } from '../../types'
 import { coinSource, ts } from '../../i18n/strategy-translations'
 import { NofxSelect } from '../ui/select'
@@ -25,6 +25,9 @@ export function CoinSourceEditor({
     { value: 'ai500', icon: Database, color: '#F0B90B' },
     { value: 'oi_top', icon: TrendingUp, color: '#0ECB81' },
     { value: 'oi_low', icon: TrendingDown, color: '#F6465D' },
+    { value: 'binance_gainers', icon: BarChart2, color: '#F0B90B' },
+    { value: 'binance_square', icon: MessageSquare, color: '#3B82F6' },
+    { value: 'mixed', icon: Shuffle, color: '#848E9C' },
   ] as const
 
   // Calculate mixed mode summary
@@ -43,6 +46,14 @@ export function CoinSourceEditor({
     if (config.use_oi_low) {
       sources.push(`${ts(coinSource.oiDecreaseShort, language)}(${config.oi_low_limit || 3})`)
       totalLimit += config.oi_low_limit || 3
+    }
+    if (config.use_binance_gainers) {
+      sources.push(`Binance涨幅(${config.binance_gainers_limit || 5})`)
+      totalLimit += config.binance_gainers_limit || 5
+    }
+    if (config.use_binance_square) {
+      sources.push(`Square热度(${config.binance_square_limit || 5})`)
+      totalLimit += config.binance_square_limit || 5
     }
     if ((config.static_coins || []).length > 0) {
       sources.push(`${ts(coinSource.custom, language)}(${config.static_coins?.length || 0})`)
@@ -174,17 +185,29 @@ export function CoinSourceEditor({
                 onChange({ ...config, source_type: value as CoinSourceConfig['source_type'] })
               }
               disabled={disabled}
-              className={`p-4 rounded-lg border transition-all ${config.source_type === value
+              className={`p-3 rounded-lg border transition-all text-left ${config.source_type === value
                 ? 'ring-2 ring-nofx-gold bg-nofx-gold/10'
                 : 'hover:bg-white/5 bg-nofx-bg'
                 } border-nofx-gold/20`}
             >
-              <Icon className="w-6 h-6 mx-auto mb-2" style={{ color }} />
-              <div className="text-sm font-medium text-nofx-text">
-                {ts(coinSource[value as keyof typeof coinSource], language)}
+              <Icon className="w-5 h-5 mb-1.5" style={{ color }} />
+              <div className="text-xs font-medium text-nofx-text leading-tight">
+                {value === 'binance_gainers'
+                  ? (language === 'zh' ? '涨幅榜' : 'Gainers')
+                  : value === 'binance_square'
+                  ? (language === 'zh' ? '广场热度' : 'Square')
+                  : value === 'mixed'
+                  ? (language === 'zh' ? '混合' : 'Mixed')
+                  : ts(coinSource[value as keyof typeof coinSource], language)}
               </div>
-              <div className="text-xs mt-1 text-nofx-text-muted">
-                {ts(coinSource[`${value}Desc` as keyof typeof coinSource], language)}
+              <div className="text-[10px] mt-0.5 text-nofx-text-muted leading-tight">
+                {value === 'binance_gainers'
+                  ? (language === 'zh' ? '币安24h涨幅榜' : 'Binance 24h top')
+                  : value === 'binance_square'
+                  ? (language === 'zh' ? '广场社交热度' : 'Social trending')
+                  : value === 'mixed'
+                  ? (language === 'zh' ? '多源组合' : 'Multi-source')
+                  : ts(coinSource[`${value}Desc` as keyof typeof coinSource], language)}
               </div>
             </button>
           ))}
@@ -454,6 +477,100 @@ export function CoinSourceEditor({
         </div>
       )}
 
+      {/* Binance Gainers Options */}
+      {config.source_type === 'binance_gainers' && (
+        <div className="p-4 rounded-lg bg-yellow-500/5 border border-yellow-500/20">
+          <div className="flex items-center gap-2 mb-3">
+            <BarChart2 className="w-4 h-4 text-yellow-400" />
+            <span className="text-sm font-medium text-nofx-text">
+              {language === 'zh' ? '币安24小时涨幅榜' : 'Binance 24h Top Gainers'}
+            </span>
+          </div>
+          <div className="space-y-3">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.use_binance_gainers ?? true}
+                onChange={(e) =>
+                  !disabled && onChange({ ...config, use_binance_gainers: e.target.checked })
+                }
+                disabled={disabled}
+                className="w-5 h-5 rounded accent-yellow-500"
+              />
+              <span className="text-nofx-text">
+                {language === 'zh' ? '启用币安涨幅榜' : 'Enable Binance Gainers'}
+              </span>
+            </label>
+            <div className="flex items-center gap-3 pl-8">
+              <span className="text-sm text-nofx-text-muted">
+                {language === 'zh' ? '数量:' : 'Limit:'}
+              </span>
+              <NofxSelect
+                value={config.binance_gainers_limit || 5}
+                onChange={(val) =>
+                  !disabled && onChange({ ...config, binance_gainers_limit: parseInt(val) || 5 })
+                }
+                disabled={disabled}
+                options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => ({ value: n, label: String(n) }))}
+                className="px-3 py-1.5 rounded bg-nofx-bg border border-nofx-gold/20 text-nofx-text"
+              />
+            </div>
+            <p className="text-xs pl-8 text-nofx-text-muted">
+              {language === 'zh'
+                ? '从币安24小时涨幅榜自动选取涨幅最大的币种作为交易候选'
+                : 'Auto-selects top gaining coins from Binance 24h ticker as trading candidates'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Binance Square Options */}
+      {config.source_type === 'binance_square' && (
+        <div className="p-4 rounded-lg bg-blue-500/5 border border-blue-500/20">
+          <div className="flex items-center gap-2 mb-3">
+            <MessageSquare className="w-4 h-4 text-blue-400" />
+            <span className="text-sm font-medium text-nofx-text">
+              {language === 'zh' ? '币安广场热门动态' : 'Binance Square Trending'}
+            </span>
+          </div>
+          <div className="space-y-3">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.use_binance_square ?? true}
+                onChange={(e) =>
+                  !disabled && onChange({ ...config, use_binance_square: e.target.checked })
+                }
+                disabled={disabled}
+                className="w-5 h-5 rounded accent-blue-500"
+              />
+              <span className="text-nofx-text">
+                {language === 'zh' ? '启用广场热度监控' : 'Enable Square Trending Monitor'}
+              </span>
+            </label>
+            <div className="flex items-center gap-3 pl-8">
+              <span className="text-sm text-nofx-text-muted">
+                {language === 'zh' ? '数量:' : 'Limit:'}
+              </span>
+              <NofxSelect
+                value={config.binance_square_limit || 5}
+                onChange={(val) =>
+                  !disabled && onChange({ ...config, binance_square_limit: parseInt(val) || 5 })
+                }
+                disabled={disabled}
+                options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => ({ value: n, label: String(n) }))}
+                className="px-3 py-1.5 rounded bg-nofx-bg border border-nofx-gold/20 text-nofx-text"
+              />
+            </div>
+            <p className="text-xs pl-8 text-nofx-text-muted">
+              {language === 'zh'
+                ? '监控币安广场热门帖子，选取被高频提及的币种作为交易候选'
+                : 'Monitors Binance Square trending posts and selects frequently mentioned coins as candidates'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Mixed Mode - Unified Card Selector */}
       {config.source_type === 'mixed' && (
         <div className="p-4 rounded-lg bg-blue-500/5 border border-blue-500/20">
@@ -650,6 +767,86 @@ export function CoinSourceEditor({
                   >
                     <Plus className="w-3 h-3" />
                   </button>
+                </div>
+              )}
+            </div>
+
+            {/* Binance Gainers Card */}
+            <div
+              className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                config.use_binance_gainers
+                  ? 'bg-yellow-500/10 border-yellow-500/50'
+                  : 'bg-nofx-bg border-nofx-border hover:border-yellow-500/30'
+              }`}
+              onClick={() => !disabled && onChange({ ...config, use_binance_gainers: !config.use_binance_gainers })}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <input
+                  type="checkbox"
+                  checked={config.use_binance_gainers || false}
+                  onChange={(e) => !disabled && onChange({ ...config, use_binance_gainers: e.target.checked })}
+                  disabled={disabled}
+                  className="w-4 h-4 rounded accent-yellow-500"
+                  onClick={(e) => e.stopPropagation()}
+                />
+                <BarChart2 className="w-4 h-4 text-yellow-400" />
+                <span className="text-sm font-medium text-nofx-text">
+                  {language === 'zh' ? '涨幅榜' : 'Gainers'}
+                </span>
+              </div>
+              <p className="text-xs text-nofx-text-muted pl-6 mb-1">
+                {language === 'zh' ? '24h涨幅最大' : '24h top movers'}
+              </p>
+              {config.use_binance_gainers && (
+                <div className="flex items-center gap-2 mt-2 pl-6">
+                  <span className="text-xs text-nofx-text-muted">Limit:</span>
+                  <NofxSelect
+                    value={config.binance_gainers_limit || 5}
+                    onChange={(val) => !disabled && onChange({ ...config, binance_gainers_limit: parseInt(val) || 5 })}
+                    disabled={disabled}
+                    options={[1, 2, 3, 4, 5].map(n => ({ value: n, label: String(n) }))}
+                    className="px-2 py-1 rounded text-xs bg-nofx-bg border border-nofx-gold/20 text-nofx-text"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Binance Square Card */}
+            <div
+              className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                config.use_binance_square
+                  ? 'bg-blue-500/10 border-blue-500/50'
+                  : 'bg-nofx-bg border-nofx-border hover:border-blue-500/30'
+              }`}
+              onClick={() => !disabled && onChange({ ...config, use_binance_square: !config.use_binance_square })}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <input
+                  type="checkbox"
+                  checked={config.use_binance_square || false}
+                  onChange={(e) => !disabled && onChange({ ...config, use_binance_square: e.target.checked })}
+                  disabled={disabled}
+                  className="w-4 h-4 rounded accent-blue-500"
+                  onClick={(e) => e.stopPropagation()}
+                />
+                <MessageSquare className="w-4 h-4 text-blue-400" />
+                <span className="text-sm font-medium text-nofx-text">
+                  {language === 'zh' ? '廣場' : 'Square'}
+                </span>
+              </div>
+              <p className="text-xs text-nofx-text-muted pl-6 mb-1">
+                {language === 'zh' ? '廣場社交熱度' : 'Social trending'}
+              </p>
+              {config.use_binance_square && (
+                <div className="flex items-center gap-2 mt-2 pl-6">
+                  <span className="text-xs text-nofx-text-muted">Limit:</span>
+                  <NofxSelect
+                    value={config.binance_square_limit || 5}
+                    onChange={(val) => !disabled && onChange({ ...config, binance_square_limit: parseInt(val) || 5 })}
+                    disabled={disabled}
+                    options={[1, 2, 3, 4, 5].map(n => ({ value: n, label: String(n) }))}
+                    className="px-2 py-1 rounded text-xs bg-nofx-bg border border-nofx-gold/20 text-nofx-text"
+                  />
                 </div>
               )}
             </div>

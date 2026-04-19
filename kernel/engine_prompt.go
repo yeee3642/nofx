@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"nofx/market"
+	"nofx/provider/binance"
 	"nofx/provider/nofxos"
 	"nofx/store"
 	"strings"
@@ -393,6 +394,24 @@ func (e *StrategyEngine) BuildUserPrompt(ctx *Context) string {
 		sb.WriteString(nofxos.FormatPriceRankingForAI(ctx.PriceRankingData, nofxosLang))
 	}
 
+	// Binance 24h top movers (gainers/losers from Binance API)
+	if len(ctx.BinanceGainers) > 0 || len(ctx.BinanceLosers) > 0 {
+		lang := "en"
+		if e.GetLanguage() == LangChinese {
+			lang = "zh"
+		}
+		sb.WriteString(binance.FormatGainersForAI(ctx.BinanceGainers, ctx.BinanceLosers, lang))
+	}
+
+	// Binance Square trending posts and coin sentiment
+	if len(ctx.BinanceSquare) > 0 {
+		lang := "en"
+		if e.GetLanguage() == LangChinese {
+			lang = "zh"
+		}
+		sb.WriteString(binance.FormatSquareForAI(ctx.BinanceSquare, lang))
+	}
+
 	sb.WriteString("---\n\n")
 	sb.WriteString("Now please analyze and output your decision (Chain of Thought + JSON)\n")
 
@@ -447,6 +466,8 @@ func (e *StrategyEngine) formatCoinSourceTag(sources []string) string {
 		hasOILow := false
 		hasHyperAll := false
 		hasHyperMain := false
+		hasBinanceGainers := false
+		hasBinanceSquare := false
 		for _, s := range sources {
 			switch s {
 			case "ai500":
@@ -459,6 +480,10 @@ func (e *StrategyEngine) formatCoinSourceTag(sources []string) string {
 				hasHyperAll = true
 			case "hyper_main":
 				hasHyperMain = true
+			case "binance_gainers":
+				hasBinanceGainers = true
+			case "binance_square":
+				hasBinanceSquare = true
 			}
 		}
 		if hasAI500 && hasOITop {
@@ -476,6 +501,15 @@ func (e *StrategyEngine) formatCoinSourceTag(sources []string) string {
 		if hasHyperAll || hasHyperMain {
 			return " (Hyperliquid)"
 		}
+		if hasBinanceGainers && hasBinanceSquare {
+			return " (Binance Gainers+Square)"
+		}
+		if hasBinanceGainers {
+			return " (Binance Gainer)"
+		}
+		if hasBinanceSquare {
+			return " (Binance Square Trending)"
+		}
 		return " (Multiple sources)"
 	} else if len(sources) == 1 {
 		switch sources[0] {
@@ -491,6 +525,10 @@ func (e *StrategyEngine) formatCoinSourceTag(sources []string) string {
 			return " (Hyperliquid All)"
 		case "hyper_main":
 			return " (Hyperliquid Top20)"
+		case "binance_gainers":
+			return " (Binance 24h Gainer 📈)"
+		case "binance_square":
+			return " (Binance Square Trending 🔥)"
 		}
 	}
 	return ""

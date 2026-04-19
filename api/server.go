@@ -132,6 +132,9 @@ func (s *Server) setupRoutes() {
 			s.routeWithSchema(protected, "PUT", "/user/password", "Change current user password",
 				`Body: {"new_password":"<string, min 8 chars>"}`,
 				s.handleChangePassword)
+			s.routeWithSchema(protected, "PUT", "/user/client-tier", "Update user client tier",
+				`Body: {"client_tier":"retail"|"family_fund"|"private_fund"}`,
+				s.handleUpdateClientTier)
 
 			// Server IP query (requires authentication, for whitelist configuration)
 			s.route(protected, "GET", "/server-ip", "Get server public IP (for exchange whitelist)", s.handleGetServerIP)
