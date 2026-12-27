@@ -201,25 +201,34 @@ export async function streamPlanning(
   const reader = r.body.getReader(),
     decoder = new TextDecoder()
   let buffer = ''
+  let previousChunkEndedInCR = false
   let finished = false
   let serverError = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
-      buffer += decoder.decode(value, { stream: !done })
-      buffer = buffer.replace(/\r\n/g, '\n')
+      let chunk = decoder.decode(value, { stream: !done })
+      if (chunk) {
+        // A CR already ended the line, even if its LF arrives in the next read.
+        if (previousChunkEndedInCR && chunk.startsWith('\n'))
+          chunk = chunk.slice(1)
+        previousChunkEndedInCR = chunk.endsWith('\r')
+        buffer += chunk.replace(/\r\n?/g, '\n')
+      }
       let at: number
       while ((at = buffer.indexOf('\n\n')) >= 0) {
         const frame = buffer.slice(0, at)
         buffer = buffer.slice(at + 2)
-        for (const line of frame.split('\n'))
-          if (line.startsWith('data: ')) {
-            const event = JSON.parse(line.slice(6)) as PlanningEvent
-            if (event.type === 'done' || event.type === 'outcome')
-              finished = true
-            if (event.type === 'error') serverError = true
-            onEvent(event)
-          }
+        const data = frame
+          .split('\n')
+          .filter((line) => line === 'data' || line.startsWith('data:'))
+          .map((line) => line.slice(line.startsWith('data: ') ? 6 : 5))
+          .join('\n')
+        if (!data) continue
+        const event = JSON.parse(data) as PlanningEvent
+        if (event.type === 'done' || event.type === 'outcome') finished = true
+        if (event.type === 'error') serverError = true
+        onEvent(event)
       }
       if (buffer.length > 1 << 20)
         throw new Error('Planning event exceeds the size limit')

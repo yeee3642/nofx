@@ -44,6 +44,37 @@ describe('planning stream completion', () => {
     )
     expect(events).toEqual(['done'])
   })
+  it('accepts a terminal event without a space after the data colon', async () => {
+    reply(['data:{"type":"outcome","data":{"drafts":0}}\n\n'])
+    const onEvent = vi.fn()
+    await streamPlanning({}, new AbortController().signal, onEvent)
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith({
+      type: 'outcome',
+      data: { drafts: 0 },
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+  it('joins data fields once per event across split CRLF and CR lines', async () => {
+    reply([
+      ': heartbeat\r\nevent: message\r\ndata: {"type":"assistant",\r',
+      '\ndata: "data":{"message":"hello"}}\r\n\r',
+      '\ndata: {"type":"done","data":{"ok":true}}\r\r',
+    ])
+    const onEvent = vi.fn()
+    await streamPlanning({}, new AbortController().signal, onEvent)
+    expect(onEvent.mock.calls).toEqual([
+      [{ type: 'assistant', data: { message: 'hello' } }],
+      [{ type: 'done', data: { ok: true } }],
+    ])
+  })
+  it('does not dispatch an unterminated event at EOF', async () => {
+    reply(['data: {"type":"done","data":{"ok":true}}\r', '\n'])
+    const onEvent = vi.fn()
+    await expect(
+      streamPlanning({}, new AbortController().signal, onEvent)
+    ).rejects.toThrow('ended without a result')
+    expect(onEvent).not.toHaveBeenCalled()
+  })
   it('surfaces a timeout error without making a second paid request', async () => {
     reply([
       'data: {"type":"error","data":{"message":"Planning reached its time limit"}}\n\n',
